@@ -3,7 +3,7 @@ package com.karthik.jarvis
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
-import android.content.Intent
+import android.widget.CheckBox
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -14,7 +14,7 @@ import android.os.Bundle
 import android.text.InputType
 import android.view.WindowManager
 import java.util.concurrent.Executors
-import android.speech.RecognizerIntent
+import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.View
@@ -38,6 +38,15 @@ class MainActivity : Activity() {
     private lateinit var keyButton: Button
     private lateinit var speakButton: Button
     private lateinit var sendButton: Button
+    private lateinit var voice: Voice
+    private lateinit var devices: Devices
+    private lateinit var orb: Orb
+    private lateinit var wake: CheckBox
+    private lateinit var follow: CheckBox
+    private lateinit var deviceButton: Button
+    private var utterance: String? = null
+    private var sequence = 0L
+    private var visible = false
     private var busy = false
     private val executor = Executors.newSingleThreadExecutor()
     private val history = mutableListOf<Pair<String, String>>()
@@ -71,7 +80,8 @@ class MainActivity : Activity() {
         root.addView(title)
         status = label("Starting voice services…", 14, muted).apply { gravity = Gravity.CENTER }
         root.addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-        root.addView(Orb(this), LinearLayout.LayoutParams(-1, dp(204)))
+        orb = Orb(this)
+        root.addView(orb, LinearLayout.LayoutParams(-1, dp(204)))
         heard = label("You: —", 15, muted)
         root.addView(heard, LinearLayout.LayoutParams(-1, -2))
         reply = label("Ready for your first command.", 22, Color.WHITE)
@@ -82,9 +92,40 @@ class MainActivity : Activity() {
             setTextColor(backgroundColor)
             textSize = 17f
             background = shape(accent)
-            setOnClickListener { listen() }
+            setOnClickListener {
+                silence()
+                voice.start(wake.isChecked, follow.isChecked, manual = true)
+            }
         }
         root.addView(speakButton, LinearLayout.LayoutParams(-1, dp(58)))
+        devices = Devices(this)
+        fun option(title: String) = CheckBox(this).apply {
+            text = title
+            setTextColor(accent)
+            setOnClickListener {
+                silence()
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                voice.start(wake.isChecked, follow.isChecked)
+            }
+        }
+        wake = option("Hey Jarvis")
+        follow = option("Auto follow-up")
+        voice = Voice(this, { status.text = it }, { orb.level = it }, { handle(it) }) {
+            wake.isChecked = false
+            follow.isChecked = false
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        root.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            addView(wake)
+            addView(follow)
+        })
+        root.addView(label("Voice modes keep this screen awake. Say stop listening to finish.", 13, muted))
+        root.addView(Button(this).apply {
+            text = "Stop listening"
+            isAllCaps = false
+            setOnClickListener { silence(); voice.stop() }
+        })
         input = EditText(this).apply {
             hint = "Or type a command"
             setHintTextColor(muted)
@@ -105,12 +146,18 @@ class MainActivity : Activity() {
             }
         }
         root.addView(sendButton)
+        deviceButton = Button(this).apply {
+            text = "Devices"
+            isAllCaps = false
+            setOnClickListener { silence(); voice.stop(); devices.configure() }
+        }
+        root.addView(deviceButton)
         keyButton = Button(this).apply {
             isAllCaps = false
             setOnClickListener { showKeyDialog() }
         }
         root.addView(keyButton)
-        root.addView(label("Private test · requests go directly to Google Gemini", 12, muted).apply { gravity = Gravity.CENTER })
+        root.addView(label("Chat uses Gemini. Device commands use Home Assistant.", 12, muted).apply { gravity = Gravity.CENTER })
         refreshKeyStatus()
         setContentView(scroll)
         tts = TextToSpeech(this) { result ->
@@ -118,33 +165,45 @@ class MainActivity : Activity() {
                 val language = tts?.setLanguage(Locale.US)
                 voiceReady = language != null && language >= TextToSpeech.LANG_AVAILABLE
             }
-            if (!busy) refreshKeyStatus()
+        }
+        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String?) {}
+            override fun onDone(id: String?) = finishSpeech(id)
+            override fun onError(id: String?) = finishSpeech(id)
+        })
+    }
+
+    private fun finishSpeech(id: String?) {
+        runOnUiThread {
+            if (visible && id != null && id == utterance) {
+                utterance = null
+                orb.speaking = false
+                voice.afterReply()
+            }
         }
     }
 
-    private fun listen() {
-        if (busy) return
+    private fun silence() {
+        utterance = null
+        orb.speaking = false
         tts?.stop()
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Jarvis")
-        }
-        try {
-            startActivityForResult(intent, 100)
-        } catch (e: android.content.ActivityNotFoundException) {
-            status.text = "Speech service unavailable · use text"
-        } catch (e: SecurityException) {
-            status.text = "Speech service not accessible · use text"
-        }
     }
 
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 100 && resultCode == RESULT_OK) {
-            val command = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-            if (!command.isNullOrBlank()) handle(command)
-        }
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (code == 71) voice.permission(results.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        visible = true
+    }
+
+    override fun onStop() {
+        visible = false
+        silence()
+        voice.stop()
+        super.onStop()
     }
 
     private fun refreshKeyStatus() {
@@ -155,6 +214,8 @@ class MainActivity : Activity() {
 
     private fun showKeyDialog() {
         if (busy) return
+        silence()
+        voice.stop()
         val keyField = EditText(this).apply {
             hint = "Paste your Jarvis API key"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -202,6 +263,10 @@ class MainActivity : Activity() {
 
     private fun setBusy(value: Boolean) {
         busy = value
+        orb.thinking = value
+        deviceButton.isEnabled = !value
+        wake.isEnabled = !value
+        follow.isEnabled = !value
         speakButton.isEnabled = !value
         sendButton.isEnabled = !value
         keyButton.isEnabled = !value
@@ -209,12 +274,19 @@ class MainActivity : Activity() {
 
     private fun respond(answer: String) {
         reply.text = answer
-        if (voiceReady) tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "jarvis-response")
+        if (!visible) return
+        val id = (++sequence).toString()
+        utterance = id
+        if (voiceReady && tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS) {
+            orb.speaking = true
+            status.text = "Speaking"
+        } else finishSpeech(id)
     }
 
     private fun handle(command: String) {
         if (busy) return
-        tts?.stop()
+        voice.cancel()
+        silence()
         heard.text = "You: " + command
         if (command.length > 4000) {
             respond("Please use a shorter message.")
@@ -230,6 +302,21 @@ class MainActivity : Activity() {
         }
         if (local != null) {
             respond(local)
+            return
+        }
+        val action = Commands.parse(c)
+        if (action != null) {
+            setBusy(true)
+            status.text = "Contacting Home Assistant"
+            executor.execute {
+                val result = devices.send(action)
+                runOnUiThread {
+                    if (!isDestroyed && !isFinishing) {
+                        setBusy(false)
+                        respond(result)
+                    }
+                }
+            }
             return
         }
         val key = try { keyStore.load() } catch (_: Exception) { null }
@@ -295,6 +382,10 @@ class MainActivity : Activity() {
 }
 
 private class Orb(context: Context) : View(context) {
+    var level = 0f
+    var speaking = false
+    var thinking = false
+    private var amplitude = 0f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -302,16 +393,41 @@ private class Orb(context: Context) : View(context) {
         val y = height / 2f
         val r = min(width, height) * 0.35f
         val phase = (android.os.SystemClock.uptimeMillis() % 12000L) / 12000f * 360f
+        val t = phase * Math.PI.toFloat() / 180f
+        val target = if (speaking) .55f + .35f * kotlin.math.sin(t * 27) else level
+        amplitude += (target - amplitude) * .35f
+        val tint = when {
+            thinking -> Color.rgb(182, 149, 255)
+            speaking -> Color.rgb(98, 190, 255)
+            else -> Color.rgb(105, 232, 212)
+        }
+        paint.style = Paint.Style.FILL
+        paint.color = tint
+        for (i in 1..12) {
+            paint.alpha = 10
+            canvas.drawCircle(x, y, r * (.18f + .048f * i + .23f * amplitude), paint)
+        }
+        paint.alpha = 190
+        paint.strokeWidth = r * .018f
+        canvas.save()
+        canvas.rotate(if (thinking) phase * 4 else -phase, x, y)
+        repeat(96) { i ->
+            val wave = kotlin.math.sin(i * .3926991f + t * 10)
+            val length = .045f + (.03f + .14f * amplitude) * (1 + wave)
+            canvas.drawLine(x, y - r * 1.06f, x, y - r * (1.06f + length), paint)
+            canvas.rotate(3.75f, x, y)
+        }
+        canvas.restore()
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 2f * resources.displayMetrics.density
         paint.color = Color.rgb(38, 75, 79)
         canvas.drawCircle(x, y, r, paint)
         canvas.drawCircle(x, y, r * .76f, paint)
-        paint.color = Color.rgb(105, 232, 212)
+        paint.color = tint
         canvas.drawArc(RectF(x-r, y-r, x+r, y+r), phase, 75f, false, paint)
         canvas.drawArc(RectF(x-r*.76f, y-r*.76f, x+r*.76f, y+r*.76f), -phase, 110f, false, paint)
         paint.style = Paint.Style.FILL
-        canvas.drawCircle(x, y, r * .17f, paint)
+        canvas.drawCircle(x, y, r * (.17f + .26f * amplitude), paint)
         postInvalidateDelayed(40)
     }
 }

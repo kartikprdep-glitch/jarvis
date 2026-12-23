@@ -18,7 +18,7 @@ internal object GeminiClient {
         val instruction = "You are Jarvis, Karthik's friendly personal voice assistant. " +
             "Reply naturally and concisely, normally in one to three sentences, using plain spoken language. " +
             "You can converse and answer questions, but do not claim to have controlled devices, performed actions, " +
-            "searched the live internet, or accessed private data. TV, ESP32 and other device actions are not implemented."
+            "searched the live internet, or accessed private data. Device commands are handled separately by the app."
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instruction))))
             .put("contents", contents)

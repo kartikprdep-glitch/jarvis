@@ -10,9 +10,9 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal class ApiKeyStore(context: Context) {
-    private val prefs = context.getSharedPreferences("jarvis_private", Context.MODE_PRIVATE)
-    private val alias = "jarvis_api_key_v1"
+internal class ApiKeyStore(context: Context, suffix: String = "") {
+    private val prefs = context.getSharedPreferences("jarvis_private$suffix", Context.MODE_PRIVATE)
+    private val alias = "jarvis_api_key_v1$suffix"
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     private fun secret(create: Boolean): SecretKey {
