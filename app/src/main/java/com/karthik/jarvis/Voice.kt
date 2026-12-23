@@ -15,7 +15,7 @@ internal class Voice(
     private val disabled: () -> Unit
 ) {
     private val handler = Handler(Looper.getMainLooper())
-    private var engine: SpeechRecognizer- = null
+    private var engine: SpeechRecognizer? = null
     private var wake = false
     private var continuous = false
     private var waiting = false
@@ -27,7 +27,7 @@ internal class Voice(
         handler.removeCallbacksAndMessages(null)
         val old = engine
         engine = null
-        old-.destroy()
+        old?.destroy()
         level(0f)
     }
 
@@ -79,26 +79,26 @@ internal class Voice(
             engine = recognizer
             status(if (waiting) "Say Hey Jarvis" else "Listening...")
             recognizer.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle-) {}
+                override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
                 override fun onEndOfSpeech() {}
-                override fun onBufferReceived(buffer: ByteArray-) {}
-                override fun onEvent(eventType: Int, params: Bundle-) {}
-                override fun onPartialResults(partialResults: Bundle-) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+                override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onRmsChanged(rmsdB: Float) {
                     if (engine === recognizer) level((rmsdB / 10f).coerceIn(0f, 1f))
                 }
-                override fun onResults(results: Bundle-) {
+                override fun onResults(results: Bundle?) {
                     if (engine !== recognizer) return
-                    val value = results-.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        -.firstOrNull()-.trim()
+                    val value = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()?.trim()
                     if (value.isNullOrEmpty()) return onError(SpeechRecognizer.ERROR_NO_MATCH)
                     failures = 0
                     cancel()
                     val tail = Commands.afterWake(value)
                     if (waiting && tail == null) return schedule()
                     waiting = false
-                    val text = tail -: value
+                    val text = tail ?: value
                     if (text.isBlank()) return schedule(150)
                     if (text.lowercase().trimEnd('.', '!') in listOf("stop listening", "go to sleep"))
                         return stop("Listening stopped")
