@@ -1,0 +1,28 @@
+# Classic ESP32 DevKit with active-high outputs
+esphome:
+  name: jarvis-esp32
+  friendly_name: Jarvis
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+logger:
+api:
+  encryption:
+    key: !secret jarvis_api_key
+
+switch:
+  - platform: gpio
+    name: Light
+    pin: GPIO25
+    restore_mode: ALWAYS_OFF
+  - platform: gpio
+    name: Fan
+    pin: GPIO26
+    restore_mode: ALWAYS_OFF
